@@ -220,3 +220,18 @@ For issues, questions, or suggestions:
 - Automatic base generation with fallback methods
 
 
+
+## Tactile Map and four-toolhead 3MF
+
+Open **STL Export → Tactile Map** in ArcGIS Pro 3.7. Zoom to a small block and refresh the layer list. Choose queryable lines for roads and sidewalks, polygons for buildings, and optional crossing points or lines. Each role can also use a separate layer prepared from an Overture extract. Overture transportation layers with scalar class and subclass fields are filtered by role. For scoped values, materialize the intended spans in the source layers first.
+
+1. Click **Seattle sample** to open the bundled Overture and Seattle SDOT map. For another area, build from the current extent or open a saved tactile recipe. Choose **Hexagon** for a regular flat-top tile or **Rectangle** for a clipped-corner plate.
+2. Set physical units in millimeters. Preview the relief in 3D. Change role widths, heights and filament slots, or select a building to shift, trim or omit it. Use Undo or Redo to compare changes.
+3. Review the clearance notes and model. Export the approved map, matching key, editable recipe and manifest.
+4. Open the multipart 3MF in OrcaSlicer. Confirm the Snapmaker U1 profile and match the T1–T4 parts with the loaded filament spools. Crossings can share an existing slot and keep their own tactile symbol. Confirm the result in the slicer preview before starting a printer job.
+
+The 3MF contains both standard material properties and Orca part-slot assignments. It uses the selected profile in your slicer for printer and filament settings. Each STL is a closed single-material exterior. Scene STL export and Add Base to STL have their existing commands.
+
+The package was built against ArcGIS Pro 3.7.1 with .NET 10. The Pioneer Square pilot was generated and checked with the same geometry and export code. The first editing release includes numeric building offsets and trim, omission, role changes, measurements, and undo/redo. Detailed sidewalk vertex editing is a follow-up.
+
+[Overture transportation schema](https://docs.overturemaps.org/schema/reference/transportation/segment/) · [3MF specification](https://3mf.io/spec/) · [Snapmaker U1](https://www.snapmaker.com/en-US/snapmaker-u1/specs)

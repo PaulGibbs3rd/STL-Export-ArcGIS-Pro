@@ -1,0 +1,86 @@
+<UserControl x:Class="STL_Export_Tool.Tactile.TactilePaneView"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Grid Margin="9">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="7"/><ColumnDefinition Width="*" MinWidth="225"/></Grid.ColumnDefinitions>
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+      <StackPanel Margin="0,0,8,0">
+        <TextBlock Text="Tactile Map" FontSize="19" FontWeight="SemiBold"/>
+        <TextBlock Text="Load the current extent or open a saved recipe." TextWrapping="Wrap" Margin="0,2,0,6"/>
+        <WrapPanel><Button Content="Refresh layers" Click="Refresh_Click"/><Button Margin="4,0,0,0" Content="Open recipe" Click="Open_Click"/><Button Margin="4,0,0,0" Content="Seattle sample" Click="Sample_Click"/></WrapPanel>
+        <Label Content="Title" Target="{Binding ElementName=MapTitle}"/>
+        <TextBox x:Name="MapTitle" Text="Tactile street map"/>
+        <Label Content="Source credits" Target="{Binding ElementName=SourceCredits}"/>
+        <TextBox x:Name="SourceCredits" Text="Enter data sources, release and date." TextWrapping="Wrap"/>
+        <Label Content="Road layer" Target="{Binding ElementName=RoadLayer}"/>
+        <ComboBox x:Name="RoadLayer" DisplayMemberPath="Name"/>
+        <Label Content="Sidewalk layer" Target="{Binding ElementName=SidewalkLayer}"/>
+        <ComboBox x:Name="SidewalkLayer" DisplayMemberPath="Name"/>
+        <Label Content="Building layer" Target="{Binding ElementName=BuildingLayer}"/>
+        <ComboBox x:Name="BuildingLayer" DisplayMemberPath="Name"/>
+        <Label Content="Crossing layer (optional)" Target="{Binding ElementName=CrossingLayer}"/>
+        <ComboBox x:Name="CrossingLayer" DisplayMemberPath="Name"/>
+        <Button Content="Build from current extent" Click="Load_Click" Margin="0,6,0,10"/>
+        <TextBlock Text="Plate dimensions (mm)" FontWeight="SemiBold"/>
+        <ComboBox x:Name="Shape" Margin="0,3,0,0" AutomationProperties.Name="Plate shape" SelectionChanged="SettingsChanged">
+          <ComboBoxItem Content="Hexagon"/><ComboBoxItem Content="Rectangle"/>
+        </ComboBox>
+        <UniformGrid Columns="2">
+          <Label Content="Width" Target="{Binding ElementName=PlateWidth}"/><TextBox x:Name="PlateWidth" TextChanged="SettingsChanged"/>
+          <Label Content="Rectangle height" Target="{Binding ElementName=PlateHeight}"/><TextBox x:Name="PlateHeight" TextChanged="SettingsChanged"/>
+          <Label Content="Base thickness" Target="{Binding ElementName=BaseThickness}"/><TextBox x:Name="BaseThickness" TextChanged="SettingsChanged"/>
+          <Label Content="Margin" Target="{Binding ElementName=PlateMargin}"/><TextBox x:Name="PlateMargin" TextChanged="SettingsChanged"/>
+          <Label Content="Clearance" Target="{Binding ElementName=PlateClearance}"/><TextBox x:Name="PlateClearance" TextChanged="SettingsChanged"/>
+        </UniformGrid>
+        <TextBlock Text="Role settings and filament slots" FontWeight="SemiBold" Margin="0,10,0,2"/>
+        <DataGrid x:Name="StylesGrid" AutoGenerateColumns="False" CanUserAddRows="False" CellEditEnding="StyleChanged"
+          AutomationProperties.Name="Role width, relief and toolhead">
+          <DataGrid.Columns>
+            <DataGridTextColumn Header="Role" Binding="{Binding Role}" IsReadOnly="True" Width="*"/>
+            <DataGridTextColumn Header="Width" Binding="{Binding Width}" Width="46"/>
+            <DataGridTextColumn Header="Relief" Binding="{Binding Relief}" Width="46"/>
+            <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="40"/>
+          </DataGrid.Columns>
+        </DataGrid>
+        <Label Content="Slots 1–4 display colors (comma-separated)" Target="{Binding ElementName=Colors}"/>
+        <TextBox x:Name="Colors" TextChanged="SettingsChanged"/>
+        <Button Content="Apply plate and role edits" Click="ApplyDesign_Click" Margin="0,7,0,4"/>
+        <WrapPanel Margin="0,5">
+          <Button x:Name="UndoButton" Content="Undo" Click="Undo_Click"/>
+          <Button x:Name="RedoButton" Margin="4,0,0,0" Content="Redo" Click="Redo_Click"/>
+          <Button x:Name="SaveButton" Margin="4,0,0,0" Content="Save recipe" Click="Save_Click"/>
+        </WrapPanel>
+        <CheckBox x:Name="Approve" Content="I reviewed the current model" Checked="ApprovalChanged" Unchecked="ApprovalChanged"/>
+        <Button x:Name="ExportButton" Content="Export STL, 3MF and legend" Click="Export_Click" Margin="0,6,0,4"/>
+      </StackPanel>
+    </ScrollViewer>
+    <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="#999999" ShowsPreview="True"/>
+    <Grid Grid.Column="2" Margin="8,0,0,0">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="175"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+      <WrapPanel Margin="0,0,0,4">
+        <Button Content="Top" Click="Top_Click"/><Button Margin="4,0,0,0" Content="Side" Click="Side_Click"/>
+        <Button Margin="4,0,0,0" Content="Isometric" Click="Iso_Click"/>
+        <CheckBox x:Name="ShowLegend" Content="Legend" Margin="8,2,0,0" Checked="ShowLegendChanged" Unchecked="ShowLegendChanged"/>
+      </WrapPanel>
+      <Border Grid.Row="1" Background="#B7BDC6">
+        <Viewport3D x:Name="ModelView" Focusable="True" AutomationProperties.Name="Interactive 3D print model"
+          MouseLeftButtonDown="ViewportPick" MouseRightButtonDown="RotateStart" MouseRightButtonUp="RotateEnd"
+          MouseMove="RotateMove" MouseWheel="ViewportZoom"/>
+      </Border>
+      <StackPanel Grid.Row="2">
+        <Label Content="Editable object (or select it on the tile)" Target="{Binding ElementName=Objects}"/>
+        <ComboBox x:Name="Objects" DisplayMemberPath="Label" SelectionChanged="ObjectChanged"/>
+        <WrapPanel Margin="0,4,0,0">
+          <Label Content="X" Target="{Binding ElementName=ShiftX}"/><TextBox x:Name="ShiftX" Width="37" TextChanged="SettingsChanged"/>
+          <Label Content="Y" Target="{Binding ElementName=ShiftY}"/><TextBox x:Name="ShiftY" Width="37" TextChanged="SettingsChanged"/>
+          <Label Content="Trim" Target="{Binding ElementName=Trim}"/><TextBox x:Name="Trim" Width="37" TextChanged="SettingsChanged"/>
+          <CheckBox x:Name="Omit" Content="Omit" Margin="5,3" Checked="ObjectEditChanged" Unchecked="ObjectEditChanged"/>
+          <Button Content="Apply object edit" Click="ApplyObject_Click" Margin="4,0"/><Button Content="Measure gap" Click="Measure_Click"/>
+        </WrapPanel>
+      </StackPanel>
+      <ScrollViewer Grid.Row="3" MaxHeight="105" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
+        <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</UserControl>

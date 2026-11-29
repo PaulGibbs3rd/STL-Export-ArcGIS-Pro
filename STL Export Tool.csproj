@@ -8,7 +8,12 @@
     <NoWarn>CA1416</NoWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Content Include="Config.daml" />    
+    <PackageReference Include="NetTopologySuite" Version="2.6.0" />
+  </ItemGroup>
+  <ItemGroup>
+    <Content Include="Config.daml" />
+    <Content Include="Tactile\NetTopologySuite-License.md" />
+    <EmbeddedResource Include="Tactile\Samples\Seattle-Pioneer-Square.json" LogicalName="STL_Export_Tool.Tactile.Seattle" />
     <Content Include="Images\AddInDesktop16.png" />
     <Content Include="Images\AddInDesktop32.png" />
     <Content Include="DarkImages\AddInDesktop16.png" />
