@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using NetTopologySuite.Algorithm;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.Union;
 using NetTopologySuite.Triangulate.Polygon;
@@ -18,25 +19,58 @@ internal readonly record struct Triangle(int A, int B, int C);
 internal record PrintPart(string Name, int Slot, PrintMesh Mesh);
 internal record PrintModel(PrintPart[] Parts, PrintMesh Exterior)
 {
-    internal static PrintModel Create(Geometry plate, double thickness, int baseSlot, IReadOnlyList<Relief> reliefs)
+    internal static PrintModel Create(Geometry plate, double thickness, int baseSlot, IReadOnlyList<Relief> reliefs,
+        Func<Vertex, double> terrain = null, IReadOnlyList<Geometry> surfaceRegions = null)
     {
-        var baseCap = Cap.Triangulate(plate);
-        var parts = new List<PrintPart> { new("Base", baseSlot, baseCap.Solid(0, thickness)) };
-        var topCovers = reliefs.Select(p => p.Footprint).ToList();
-        var visiblePlate = TactilePlan.SnapPolygon(plate.Difference(UnaryUnionOp.Union(topCovers)));
-        var topCap = Cap.Triangulate(visiblePlate);
+        Func<Vertex, double> bottom = _ => 0;
+        Func<Vertex, double> ground = terrain == null ? _ => thickness : v => thickness + terrain(v);
+        double maxEdge = terrain == null ? double.PositiveInfinity : 6;
+        var regions = surfaceRegions ?? new[] { plate };
+        var baseCap = Cap.Triangulate(regions, maxEdge);
+        var baseMesh = new PrintMesh();
+        var parts = new List<PrintPart> { new("Base", baseSlot, baseMesh) };
+        var topCovers = UnaryUnionOp.Union(reliefs.Select(p => p.Footprint).ToList());
+        var visiblePlate = regions.Select(region => TactilePlan.SnapPolygon(region.Difference(topCovers)));
+        var topCap = Cap.Triangulate(visiblePlate, maxEdge);
         var exterior = new PrintMesh();
-        baseCap.AddFaces(exterior, 0, upward: false);
-        baseCap.AddWalls(exterior, 0, thickness);
-        topCap.AddFaces(exterior, thickness, upward: true);
+        foreach (var mesh in new[] { baseMesh, exterior })
+        {
+            baseCap.AddFaces(mesh, bottom, upward: false);
+            baseCap.AddWalls(mesh, bottom, ground);
+            topCap.AddFaces(mesh, ground, upward: true);
+        }
         foreach (var r in reliefs)
         {
-            var cap = Cap.Triangulate(r.Footprint);
-            var top = thickness + r.Height;
-            parts.Add(new(r.Name, r.Slot, cap.Solid(thickness, top, r.Name)));
-            cap.AddFaces(exterior, top, upward: true);
-            cap.AddWalls(exterior, thickness, top);
+            var cap = Cap.Triangulate(r.Footprint, maxEdge);
+            double Top(Vertex v) => ground(v) + r.Height;
+            // Reuse the interface triangles for both solids so the filament parts share the same surface.
+            cap.AddFaces(baseMesh, ground, upward: true);
+            var part = new PrintMesh();
+            cap.AddFaces(part, ground, upward: false);
+            if (r.Domed)
+            {
+                part.AddDomes(r.Footprint, ground, r.Height);
+                exterior.AddDomes(r.Footprint, ground, r.Height);
+            }
+            else
+            {
+                var shoulder = r.Texture == null ? cap : Cap.Triangulate(
+                    TactilePlan.SnapPolygon(r.Footprint.Difference(r.Texture.Footprint)), maxEdge);
+                var texture = r.Texture == null ? null : Cap.Triangulate(r.Texture.Footprint, maxEdge);
+                double TextureTop(Vertex v) => Top(v) + r.Texture.Height;
+                foreach (var mesh in new[] { part, exterior })
+                {
+                    cap.AddWalls(mesh, ground, Top);
+                    shoulder.AddFaces(mesh, Top, upward: true);
+                    if (texture == null) continue;
+                    texture.AddWalls(mesh, Top, TextureTop);
+                    texture.AddFaces(mesh, TextureTop, upward: true);
+                }
+            }
+            part.Validate(r.Name);
+            parts.Add(new(r.Name, r.Slot, part));
         }
+        baseMesh.Validate("base");
         exterior.Validate("unified STL");
         return new(parts.ToArray(), exterior);
     }
@@ -62,6 +96,44 @@ internal sealed class PrintMesh
         var normal = (b - a).Cross(c - a);
         if (normal.Dot(normal) < 1e-16) return;
         Triangles.Add(new(AddVertex(a), AddVertex(b), AddVertex(c)));
+    }
+
+    internal void AddDomes(Geometry footprints, Func<Vertex, double> ground, double height)
+    {
+        const int bands = 5;
+        foreach (var dot in TactilePlan.Polygons(footprints))
+        {
+            var coordinates = dot.ExteriorRing.Coordinates;
+            var rim = coordinates.Take(coordinates.Length - 1)
+                .Select(p => new Vertex(Math.Round(p.X, 3), Math.Round(p.Y, 3), 0)).ToArray();
+            if (!Orientation.IsCCW(coordinates)) Array.Reverse(rim);
+            var center = dot.Centroid.Coordinate;
+            // The bottom ring shares the footprint edge with the plate and the dot's contact cap.
+            var previous = rim.Select(p => p with { Z = ground(p) }).ToArray();
+            for (int band = 1; band < bands; band++)
+            {
+                var angle = band * Math.PI / (2 * bands);
+                double radius = Math.Cos(angle);
+                double lift = height * Math.Sin(angle);
+                var ring = rim.Select(p =>
+                {
+                    var vertex = new Vertex(center.X + (p.X - center.X) * radius,
+                        center.Y + (p.Y - center.Y) * radius, 0);
+                    return vertex with { Z = ground(vertex) + lift };
+                }).ToArray();
+                for (int i = 0; i < ring.Length; i++)
+                {
+                    int next = (i + 1) % ring.Length;
+                    AddTriangle(previous[i], previous[next], ring[i]);
+                    AddTriangle(previous[next], ring[next], ring[i]);
+                }
+                previous = ring;
+            }
+            var apex = new Vertex(center.X, center.Y, 0);
+            apex = apex with { Z = ground(apex) + height };
+            for (int i = 0; i < previous.Length; i++)
+                AddTriangle(previous[i], previous[(i + 1) % previous.Length], apex);
+        }
     }
 
     internal void Validate(string name)
@@ -116,10 +188,12 @@ internal sealed class Cap
     private readonly List<(Vertex A, Vertex B, Vertex C)> _faces = new();
     private readonly Dictionary<(Vertex A, Vertex B), byte> _edgeDirections = new();
 
-    internal static Cap Triangulate(Geometry polygons)
+    internal static Cap Triangulate(Geometry polygons, double maxEdge) => Triangulate(new[] { polygons }, maxEdge);
+
+    internal static Cap Triangulate(IEnumerable<Geometry> polygons, double maxEdge)
     {
         var cap = new Cap();
-        foreach (var region in TactilePlan.Polygons(polygons))
+        foreach (var region in polygons.SelectMany(TactilePlan.Polygons))
         {
             var triangles = ConstrainedDelaunayTriangulator.Triangulate(region);
             foreach (var triangle in TactilePlan.Polygons(triangles))
@@ -129,13 +203,33 @@ internal sealed class Cap
                 var orientation = (b - a).Cross(c - a).Z;
                 if (Math.Abs(orientation) < 1e-10) continue;
                 if (orientation < 0) (b, c) = (c, b);
-                cap._faces.Add((a, b, c));
-                cap.AddBoundaryEdge(a, b);
-                cap.AddBoundaryEdge(b, c);
-                cap.AddBoundaryEdge(c, a);
+                cap.AddFace(a, b, c, maxEdge * maxEdge);
             }
         }
         return cap;
+    }
+
+    private void AddFace(Vertex a, Vertex b, Vertex c, double maxEdgeSquared)
+    {
+        var ab = b - a;
+        var bc = c - b;
+        var ca = a - c;
+        var longest = Math.Max(ab.Dot(ab), Math.Max(bc.Dot(bc), ca.Dot(ca)));
+        if (longest > maxEdgeSquared)
+        {
+            // Bisect the longest edge. The same segment on a neighboring cap is bisected at the same points.
+            if (longest == bc.Dot(bc)) (a, b, c) = (b, c, a);
+            else if (longest == ca.Dot(ca)) (a, b, c) = (c, a, b);
+            var middle = new Vertex((a.X + b.X) / 2, (a.Y + b.Y) / 2, 0);
+            AddFace(a, middle, c, maxEdgeSquared);
+            AddFace(middle, b, c, maxEdgeSquared);
+            return;
+        }
+
+        _faces.Add((a, b, c));
+        AddBoundaryEdge(a, b);
+        AddBoundaryEdge(b, c);
+        AddBoundaryEdge(c, a);
     }
 
     private static Vertex Point(Coordinate c) => new(Math.Round(c.X, 3), Math.Round(c.Y, 3), 0);
@@ -145,31 +239,28 @@ internal sealed class Cap
         if (!_edgeDirections.Remove((b, a))) _edgeDirections.Add((a, b), 0);
     }
 
-    internal PrintMesh Solid(double lower, double upper, string name = "base")
-    {
-        var mesh = new PrintMesh();
-        AddFaces(mesh, lower, upward: false);
-        AddFaces(mesh, upper, upward: true);
-        AddWalls(mesh, lower, upper);
-        mesh.Validate(name);
-        return mesh;
-    }
-
-    internal void AddFaces(PrintMesh mesh, double z, bool upward)
+    internal void AddFaces(PrintMesh mesh, Func<Vertex, double> height, bool upward)
     {
         foreach (var (a, b, c) in _faces)
         {
-            if (upward) mesh.AddTriangle(a with { Z = z }, b with { Z = z }, c with { Z = z });
-            else mesh.AddTriangle(a with { Z = z }, c with { Z = z }, b with { Z = z });
+            var liftedA = a with { Z = height(a) };
+            var liftedB = b with { Z = height(b) };
+            var liftedC = c with { Z = height(c) };
+            if (upward) mesh.AddTriangle(liftedA, liftedB, liftedC);
+            else mesh.AddTriangle(liftedA, liftedC, liftedB);
         }
     }
 
-    internal void AddWalls(PrintMesh mesh, double lower, double upper)
+    internal void AddWalls(PrintMesh mesh, Func<Vertex, double> lower, Func<Vertex, double> upper)
     {
         foreach (var (a, b) in _edgeDirections.Keys)
         {
-            mesh.AddTriangle(b with { Z = upper }, a with { Z = upper }, a with { Z = lower });
-            mesh.AddTriangle(b with { Z = upper }, a with { Z = lower }, b with { Z = lower });
+            var topA = a with { Z = upper(a) };
+            var topB = b with { Z = upper(b) };
+            var bottomA = a with { Z = lower(a) };
+            var bottomB = b with { Z = lower(b) };
+            mesh.AddTriangle(topB, topA, bottomA);
+            mesh.AddTriangle(topB, bottomA, bottomB);
         }
     }
 }

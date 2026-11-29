@@ -10,6 +10,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Media3D;
+using ArcGIS.Desktop.Framework;
 using ArcGIS.Desktop.Mapping;
 using Microsoft.Win32;
 using NetTopologySuite.Geometries;
@@ -21,9 +22,13 @@ public partial class TactilePaneView : UserControl
     private readonly Stack<TactileRecipe> _undo = new();
     private readonly Stack<TactileRecipe> _redo = new();
     private TactileModel _model;
+    private TactileDockPane _dockPane;
+    private string _layerMapUri;
+    private bool _areaNeedsBuild;
     private bool _filling = true;
     private bool _busy;
     private bool _dirty;
+    private bool _placingStar;
     private double _azimuth = -56, _elevation = 47, _zoom = 1;
     private Point3D _center;
     private double _size;
@@ -35,13 +40,55 @@ public partial class TactilePaneView : UserControl
         InitializeComponent();
         Fill(PlateDesign.Default);
         SetButtons();
-        Loaded += async (_, _) => await Run(RefreshLayers);
+        Loaded += async (_, _) =>
+        {
+            _dockPane = DataContext as TactileDockPane ?? TactileDockPane.Find();
+            if (_dockPane != null) _dockPane.AreaChanged += OnAreaChanged;
+            RefreshArea();
+            await Run(RefreshLayers);
+        };
+        Unloaded += (_, _) =>
+        {
+            if (_dockPane != null) _dockPane.AreaChanged -= OnAreaChanged;
+        };
+        SizeChanged += (_, e) => ArrangePanels(e.NewSize.Width >= 550);
+    }
+
+    private void ArrangePanels(bool sideBySide)
+    {
+        if (sideBySide == (PanelSplitter.ResizeDirection == GridResizeDirection.Columns)) return;
+
+        SettingsColumn.Width = sideBySide ? new GridLength(300) : new GridLength(1, GridUnitType.Star);
+        SplitterColumn.Width = new GridLength(sideBySide ? 7 : 0);
+        PreviewColumn.Width = sideBySide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        SplitterRow.Height = new GridLength(sideBySide ? 0 : 7);
+        SettingsRow.Height = sideBySide ? new GridLength(0) : new GridLength(2, GridUnitType.Star);
+
+        Grid.SetRow(SettingsPanel, sideBySide ? 0 : 2);
+        Grid.SetRow(PanelSplitter, sideBySide ? 0 : 1);
+        Grid.SetColumn(PanelSplitter, sideBySide ? 1 : 0);
+        Grid.SetColumn(PreviewPanel, sideBySide ? 2 : 0);
+        PanelSplitter.ResizeDirection = sideBySide ? GridResizeDirection.Columns : GridResizeDirection.Rows;
+        PreviewPanel.Margin = sideBySide ? new Thickness(8, 0, 0, 0) : new Thickness(0, 0, 0, 4);
     }
 
     private async void Refresh_Click(object sender, RoutedEventArgs e) => await Run(RefreshLayers);
     private async Task RefreshLayers()
     {
-        var layers = await ProTactileSource.Layers();
+        var (mapUri, credits, layers, points, elevations) = await ProTactileSource.Layers();
+        var sameMap = mapUri != null && _layerMapUri == mapUri;
+        if (!sameMap && !string.IsNullOrWhiteSpace(credits)) SourceCredits.Text = credits;
+        var existingTerrain = sameMap ? TerrainLayer.SelectedItem as ElevationInput : null;
+        var referenceUri = sameMap ? (ReferenceLayer.SelectedItem as FeatureLayer)?.URI : null;
+        _layerMapUri = mapUri;
+        ReferenceLayer.ItemsSource = new FeatureLayer[] { null }.Concat(points);
+        ReferenceLayer.SelectedItem = sameMap ? points.FirstOrDefault(point => point.URI == referenceUri)
+            : points.FirstOrDefault(point => point.Name.Contains("reference", StringComparison.OrdinalIgnoreCase));
+        TerrainLayer.ItemsSource = elevations;
+        TerrainLayer.SelectedItem = elevations.FirstOrDefault(input => input == existingTerrain)
+            ?? elevations.FirstOrDefault(input => input.Ground != null)
+            ?? elevations.FirstOrDefault(input => input.Raster != null && input.Label.Contains(" DEM", StringComparison.OrdinalIgnoreCase))
+            ?? ElevationInput.Flat;
         foreach (var (role, control) in LayerSelectors())
         {
             var existing = (control.SelectedItem as FeatureLayer)?.URI;
@@ -61,13 +108,47 @@ public partial class TactilePaneView : UserControl
         yield return (Role.Crossings, CrossingLayer);
     }
 
+    private async void Pick_Click(object sender, RoutedEventArgs e)
+    {
+        if (MapView.Active == null)
+        {
+            Status.Text = "Open a map or scene before drawing a print area.";
+            return;
+        }
+        await FrameworkApplication.SetCurrentToolAsync(PickTactileArea.Id);
+        PrintAreaStatus.Text = "Drag a rectangle around the area you want to print.";
+    }
+
+    private void ClearArea_Click(object sender, RoutedEventArgs e) => _dockPane?.SetArea(null);
+
+    private void RefreshArea()
+    {
+        var hasSketch = _dockPane?.Area != null;
+        ClearArea.IsEnabled = hasSketch;
+        BuildButton.Content = hasSketch ? "Build from drawn area" : "Build from current extent";
+        PrintAreaStatus.Text = hasSketch ? "Using the drawn print area." : "Using the current map extent.";
+    }
+
+    private void OnAreaChanged()
+    {
+        RefreshArea();
+        _areaNeedsBuild = _model != null;
+        Unapprove();
+    }
+
     private async void Load_Click(object sender, RoutedEventArgs e) => await Run(async () =>
     {
+        if (_layerMapUri != MapView.Active?.Map?.URI)
+            await RefreshLayers();
         var design = ReadDesign();
         var layers = LayerSelectors().Where(x => x.Control.SelectedItem is FeatureLayer)
             .ToDictionary(x => x.Role, x => (FeatureLayer)x.Control.SelectedItem);
-        var source = await ProTactileSource.Read(MapTitle.Text, SourceCredits.Text, layers);
-        await OpenModel(new TactileRecipe(source, design, new()));
+        var metersPerUnit = TerrainUnits.SelectedIndex switch { 1 => .3048, 2 => 1200d / 3937, _ => 1 };
+        Status.Text = "Reading map layers and elevation…";
+        var (source, reference) = await ProTactileSource.Read(MapTitle.Text, SourceCredits.Text, layers, design,
+            TerrainLayer.SelectedItem as ElevationInput, metersPerUnit, _dockPane?.Area,
+            ReferenceLayer.SelectedItem as FeatureLayer, _model?.Recipe);
+        await OpenModel(new TactileRecipe(source, design, new(), reference));
     });
 
     private async void Open_Click(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -79,24 +160,27 @@ public partial class TactilePaneView : UserControl
         await OpenModel(recipe);
     });
 
-    private async void Sample_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    private async void Sample_Click(object sender, RoutedEventArgs e) => await Run(() => OpenSample("Seattle"));
+    private async void Library_Click(object sender, RoutedEventArgs e) => await Run(() => OpenSample("SeattleBrailleLibrary"));
+
+    private async Task OpenSample(string name)
     {
-        await using var sample = typeof(TactilePaneView).Assembly.GetManifestResourceStream("STL_Export_Tool.Tactile.Seattle")
-            ?? throw new IOException("The Seattle sample is missing from this add-in.");
+        await using var sample = typeof(TactilePaneView).Assembly.GetManifestResourceStream($"STL_Export_Tool.Tactile.{name}")
+            ?? throw new IOException("The sample is missing from this add-in.");
         var recipe = await JsonSerializer.DeserializeAsync<TactileRecipe>(sample)
-            ?? throw new IOException("The Seattle sample could not be read.");
+            ?? throw new IOException("The sample could not be read.");
         await OpenModel(recipe);
-    });
+    }
     private async Task OpenModel(TactileRecipe recipe)
     {
         await Rebuild(recipe);
+        _areaNeedsBuild = false;
         _undo.Clear();
         _redo.Clear();
-        MapTitle.Text = recipe.Source.Title;
         SourceCredits.Text = recipe.Source.Credits;
         Objects.ItemsSource = recipe.Source.Features
             .OrderBy(f => f.Role).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(f => new ObjectRow(f.Id, $"{f.Role} · {f.Name}")).ToArray();
+            .Select(f => new ObjectRow(f.Id, f.Role, $"{f.Role} · {f.Name}")).ToArray();
     }
 
     private async void ApplyDesign_Click(object sender, RoutedEventArgs e) => await Run(async () =>
@@ -110,7 +194,9 @@ public partial class TactilePaneView : UserControl
         var current = RequireModel().Recipe;
         var selected = Objects.SelectedItem as ObjectRow ?? throw new InvalidOperationException("Select an object.");
         var feature = current.Source.Features.Single(f => f.Id == selected.Id);
-        var edit = new FeatureEdit(Omit.IsChecked == true, Number(ShiftX), Number(ShiftY), Number(Trim));
+        double? bearing = feature.Role == Role.Crossings && !string.IsNullOrWhiteSpace(WalkingBearing.Text)
+            ? Number(WalkingBearing) : null;
+        var edit = new FeatureEdit(Omit.IsChecked == true, Number(ShiftX), Number(ShiftY), Number(Trim), bearing);
         if (feature.Role is Role.Roads or Role.Sidewalks or Role.Crossings && (edit.OffsetX != 0 || edit.OffsetY != 0))
             throw new InvalidOperationException("Move buildings in the print editor. Edit connected line positions in the source data.");
         if (feature.Role != Role.Buildings && edit.Trim != 0)
@@ -122,7 +208,7 @@ public partial class TactilePaneView : UserControl
     private async Task Apply(TactileRecipe next)
     {
         var previous = RequireModel().Recipe;
-        await Rebuild(next);
+        await Rebuild(next with { Source = next.Source with { Title = MapTitle.Text.Trim() } });
         _undo.Push(previous);
         _redo.Clear();
     }
@@ -155,7 +241,7 @@ public partial class TactilePaneView : UserControl
 
     private async void Export_Click(object sender, RoutedEventArgs e)
     {
-        if (_dirty || Approve.IsChecked != true) return;
+        if (_dirty || _areaNeedsBuild || Approve.IsChecked != true) return;
         await Run(async () =>
         {
             var model = RequireModel();
@@ -184,11 +270,13 @@ public partial class TactilePaneView : UserControl
     private async Task Rebuild(TactileRecipe recipe)
     {
         Unapprove();
+        SetStarPlacement(false);
         Status.Text = "Building the solid map and legend…";
         var model = await Task.Run(() => TactilePlan.Build(recipe));
         _model = model;
         _dirty = false;
         Fill(recipe.Design);
+        MapTitle.Text = recipe.Source.Title;
         FillObject();
         Render();
         Status.Text = $"1:{model.Scale:F0} · {model.Map.Exterior.Vertices.Max(v => v.X):F1} × "
@@ -205,21 +293,26 @@ public partial class TactilePaneView : UserControl
     {
         StylesGrid.CommitEdit(DataGridEditingUnit.Cell, true);
         StylesGrid.CommitEdit(DataGridEditingUnit.Row, true);
-        return new(Shape.SelectedIndex == 1 ? PlateShape.Rectangle : PlateShape.Hexagon,
-            Number(PlateWidth), Number(PlateHeight), Number(BaseThickness), Number(PlateMargin), Number(PlateClearance),
+        var shape = (PlateShape)Shape.SelectedIndex;
+        var width = Number(PlateWidth);
+        return new(shape, width, shape == PlateShape.Square ? width : Number(PlateHeight),
+            Number(BaseThickness), Number(PlateMargin), Number(PlateClearance),
             Colors.Text.Split(',', StringSplitOptions.TrimEntries),
-            StylesGrid.Items.OfType<StyleRow>().Select(x => new MarkStyle(x.Role, x.Width, x.Relief, x.Slot)).ToArray());
+            StylesGrid.Items.OfType<StyleRow>().Select(x => new MarkStyle(x.Role, x.Width, x.Relief, x.Slot)).ToArray(),
+            Number(TerrainExaggeration));
     }
 
     private void Fill(PlateDesign d)
     {
         _filling = true;
-        Shape.SelectedIndex = d.Shape == PlateShape.Hexagon ? 0 : 1;
+        Shape.SelectedIndex = (int)d.Shape;
         PlateWidth.Text = d.Width.ToString(CultureInfo.CurrentCulture);
-        PlateHeight.Text = d.Height.ToString(CultureInfo.CurrentCulture);
+        PlateHeight.IsEnabled = d.Shape == PlateShape.Rectangle;
+        PlateHeight.Text = (d.Shape == PlateShape.Square ? d.Width : d.Height).ToString(CultureInfo.CurrentCulture);
         BaseThickness.Text = d.Thickness.ToString(CultureInfo.CurrentCulture);
         PlateMargin.Text = d.Margin.ToString(CultureInfo.CurrentCulture);
         PlateClearance.Text = d.Clearance.ToString(CultureInfo.CurrentCulture);
+        TerrainExaggeration.Text = d.TerrainExaggeration.ToString(CultureInfo.CurrentCulture);
         Colors.Text = string.Join(", ", d.Swatches);
         StylesGrid.ItemsSource = d.Styles.Select(x => new StyleRow(x)).ToArray();
         _filling = false;
@@ -230,20 +323,61 @@ public partial class TactilePaneView : UserControl
         FillObject();
         HighlightSelection();
     }
+    private void ShapeChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_filling) return;
+        PlateHeight.IsEnabled = Shape.SelectedIndex == (int)PlateShape.Rectangle;
+        if (Shape.SelectedIndex == (int)PlateShape.Square &&
+            double.TryParse(PlateWidth.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var width) &&
+            width < SquareMapLayout.MinimumWidth)
+            PlateWidth.Text = SquareMapLayout.DefaultWidth.ToString(CultureInfo.CurrentCulture);
+        Change();
+    }
+
     private void ObjectEditChanged(object sender, RoutedEventArgs e) => Change();
     private void SettingsChanged(object sender, RoutedEventArgs e) => Change();
     private void StyleChanged(object sender, DataGridCellEditEndingEventArgs e) => Change();
     private void ApprovalChanged(object sender, RoutedEventArgs e) => SetButtons();
-    private void ShowLegendChanged(object sender, RoutedEventArgs e) => Render();
+    private void ShowLegendChanged(object sender, RoutedEventArgs e)
+    {
+        if (ShowLegend.IsChecked == true && _placingStar) SetStarPlacement(false);
+        Render();
+    }
+
+    private void PlaceStar_Click(object sender, RoutedEventArgs e)
+    {
+        if (_model == null) return;
+        ShowLegend.IsChecked = false;
+        SetStarPlacement(!_placingStar);
+        Status.Text = _placingStar ? "Click the tile to place the reference star." : "Reference star placement canceled.";
+    }
+
+    private async void ClearStar_Click(object sender, RoutedEventArgs e) => await Run(async () =>
+    {
+        var current = RequireModel().Recipe;
+        await Apply(current with { Design = ReadDesign(), Reference = null });
+        ReferenceLayer.SelectedItem = null;
+    });
+
+    private void SetStarPlacement(bool active)
+    {
+        _placingStar = active;
+        PlaceStar.Content = active ? "Cancel placement" : "Place star";
+        ModelView.Cursor = active ? Cursors.Cross : null;
+    }
 
     private void FillObject()
     {
-        if (Objects?.SelectedItem is not ObjectRow row || _model == null) return;
+        var row = Objects?.SelectedItem as ObjectRow;
+        if (BearingPanel != null)
+            BearingPanel.Visibility = row?.Role == Role.Crossings ? Visibility.Visible : Visibility.Collapsed;
+        if (row == null || _model == null) return;
         var edit = _model.Recipe.Edits.GetValueOrDefault(row.Id, new FeatureEdit());
         _filling = true;
         ShiftX.Text = edit.OffsetX.ToString(CultureInfo.CurrentCulture);
         ShiftY.Text = edit.OffsetY.ToString(CultureInfo.CurrentCulture);
         Trim.Text = edit.Trim.ToString(CultureInfo.CurrentCulture);
+        WalkingBearing.Text = edit.WalkingBearing?.ToString(CultureInfo.CurrentCulture) ?? "";
         Omit.IsChecked = edit.Omitted;
         _filling = false;
     }
@@ -265,11 +399,13 @@ public partial class TactilePaneView : UserControl
     private void SetButtons()
     {
         if (ExportButton == null) return;
-        Approve.IsEnabled = _model != null && !_busy && !_dirty;
+        Approve.IsEnabled = _model != null && !_busy && !_dirty && !_areaNeedsBuild;
         ExportButton.IsEnabled = Approve.IsEnabled && Approve.IsChecked == true;
-        SaveButton.IsEnabled = _model != null && !_busy && !_dirty;
+        SaveButton.IsEnabled = _model != null && !_busy && !_dirty && !_areaNeedsBuild;
         UndoButton.IsEnabled = !_busy && _undo.Count > 0;
         RedoButton.IsEnabled = !_busy && _redo.Count > 0;
+        PlaceStar.IsEnabled = _model != null && !_busy;
+        ClearStar.IsEnabled = _model?.Recipe.Reference != null && !_busy;
     }
 
     private void Measure_Click(object sender, RoutedEventArgs e)
@@ -324,7 +460,9 @@ public partial class TactilePaneView : UserControl
         if (_model == null || ShowLegend.IsChecked == true || Objects.SelectedItem is not ObjectRow row) return;
         var selected = _model.Footprints.FirstOrDefault(f => f.Id == row.Id);
         if (selected == null) return;
-        var relief = _model.Recipe.Design.Styles.Single(style => style.Role == selected.Role).Relief;
+        var design = _model.Recipe.Design;
+        var relief = selected.Role == Role.Crossings ? TactilePlan.CrossingHeight(design)
+            : design.Styles.Single(style => style.Role == selected.Role).Relief;
         var z = _model.Recipe.Design.Thickness + relief + .07;
         var mesh = new MeshGeometry3D();
         foreach (var polygon in TactilePlan.Polygons(selected.Footprint))
@@ -336,6 +474,9 @@ public partial class TactilePaneView : UserControl
         var model = new GeometryModel3D(mesh, paint) { BackMaterial = paint };
         model.Freeze();
         _selectionOverlay.Content = model;
+
+        Point3D OnSurface(double x, double y) =>
+            new(x, y, z + (_model.TerrainHeight?.Invoke(new Vertex(x, y, 0)) ?? 0));
 
         void Outline(LineString ring)
         {
@@ -350,12 +491,18 @@ public partial class TactilePaneView : UserControl
                 if (length < .001) continue;
                 var x = -.22 * dy / length;
                 var y = .22 * dx / length;
-                var index = mesh.Positions.Count;
-                mesh.Positions.Add(new Point3D(a.X + x, a.Y + y, z));
-                mesh.Positions.Add(new Point3D(a.X - x, a.Y - y, z));
-                mesh.Positions.Add(new Point3D(b.X - x, b.Y - y, z));
-                mesh.Positions.Add(new Point3D(b.X + x, b.Y + y, z));
-                foreach (var local in new[] { 0, 1, 2, 0, 2, 3 }) mesh.TriangleIndices.Add(index + local);
+                var steps = _model.TerrainHeight == null ? 1 : (int)Math.Ceiling(length / 3);
+                for (var step = 0; step < steps; step++)
+                {
+                    var start = (double)step / steps;
+                    var end = (step + 1d) / steps;
+                    var index = mesh.Positions.Count;
+                    mesh.Positions.Add(OnSurface(a.X + dx * start + x, a.Y + dy * start + y));
+                    mesh.Positions.Add(OnSurface(a.X + dx * start - x, a.Y + dy * start - y));
+                    mesh.Positions.Add(OnSurface(a.X + dx * end - x, a.Y + dy * end - y));
+                    mesh.Positions.Add(OnSurface(a.X + dx * end + x, a.Y + dy * end + y));
+                    foreach (var local in new[] { 0, 1, 2, 0, 2, 3 }) mesh.TriangleIndices.Add(index + local);
+                }
             }
         }
     }
@@ -391,9 +538,9 @@ public partial class TactilePaneView : UserControl
         e.Handled = true;
     }
 
-    private void ViewportPick(object sender, MouseButtonEventArgs e)
+    private async void ViewportPick(object sender, MouseButtonEventArgs e)
     {
-        if (_model == null || ShowLegend.IsChecked == true) return;
+        if (_model == null || ShowLegend.IsChecked == true || _busy) return;
         RayMeshGeometry3DHitTestResult hit = null;
         VisualTreeHelper.HitTest(ModelView, null, result =>
         {
@@ -403,6 +550,18 @@ public partial class TactilePaneView : UserControl
             return HitTestResultBehavior.Continue;
         }, new PointHitTestParameters(e.GetPosition(ModelView)));
         if (hit == null) return;
+        if (_placingStar)
+        {
+            e.Handled = true;
+            await Run(async () =>
+            {
+                var current = RequireModel().Recipe;
+                var reference = TactilePlan.ReferenceAt(current, hit.PointHit.X, hit.PointHit.Y);
+                await Apply(current with { Design = ReadDesign(), Reference = reference });
+                ReferenceLayer.SelectedItem = null;
+            });
+            return;
+        }
         var p = TactilePlan.Factory.CreatePoint(new Coordinate(hit.PointHit.X, hit.PointHit.Y));
         var id = _model.Footprints
             .Where(x => x.Footprint.Covers(p))
@@ -411,7 +570,7 @@ public partial class TactilePaneView : UserControl
         if (id != null) Objects.SelectedItem = Objects.Items.OfType<ObjectRow>().First(x => x.Id == id);
     }
 
-    private record ObjectRow(string Id, string Label);
+    private record ObjectRow(string Id, Role Role, string Label);
     private sealed class StyleRow
     {
         public Role Role { get; }

@@ -1,6 +1,6 @@
 # STL Export Tool for ArcGIS Pro
 
-An ArcGIS Pro add-in that exports 3D scene content to STL format with automatic base generation for 3D printing.
+An ArcGIS Pro add-in for exporting 3D scenes to STL and building 3D-printable tactile maps from GIS layers.
 
 ## Features
 
@@ -11,15 +11,15 @@ An ArcGIS Pro add-in that exports 3D scene content to STL format with automatic 
 
 ## Requirements
 
-- **ArcGIS Pro 3.5** or later
-- **.NET 8.0** Runtime
-- **Local Scene** (the tool requires a Local Scene viewing mode)
+- **ArcGIS Pro 3.7** on Windows for version 1.3, tested with ArcGIS Pro 3.7.1
+- **.NET 10** Windows Desktop Runtime
+- **Local Scene** for scene STL export. Tactile Map works in a 2D map or local scene.
 
 ## Installation
 
-### Option 1: Install from Release
+### Option 1: Install the packaged add-in
 
-1. Download the latest `.esriAddinX` file from the [Releases](../../releases) page
+1. Open the [version 1.3 add-in package](STL%20Export%20Tool.esriAddinX) on GitHub and download the raw file.
 2. Double-click the `.esriAddinX` file to install
 3. Restart ArcGIS Pro if it's currently running
 
@@ -27,10 +27,10 @@ An ArcGIS Pro add-in that exports 3D scene content to STL format with automatic 
 
 1. Clone this repository:
    ```bash
-   git clone https://github.com/yourusername/STL-Export-Tool.git
+   git clone https://github.com/PaulGibbs3rd/STL-Export-ArcGIS-Pro.git
    ```
 
-2. Open the solution in Visual Studio 2022 or later
+2. Open the solution in Visual Studio 2026 with the ArcGIS Pro 3.7 SDK for .NET
 
 3. Restore NuGet packages:
    ```bash
@@ -42,7 +42,7 @@ An ArcGIS Pro add-in that exports 3D scene content to STL format with automatic 
    dotnet build --configuration Release
    ```
 
-5. The `.esriAddinX` file will be in the `bin\Release` folder
+5. The `.esriAddinX` file will be in the `bin/Release/net10.0-windows` folder
 
 6. Double-click the `.esriAddinX` file to install in ArcGIS Pro
 
@@ -158,7 +158,7 @@ Custom map tool for interactive extent selection
 ## Technical Details
 
 - **Language**: C# 12.0
-- **Framework**: .NET 8.0
+- **Framework**: .NET 10
 - **Platform**: ArcGIS Pro SDK
 - **UI Framework**: WPF (Windows Presentation Foundation)
 
@@ -213,7 +213,13 @@ For issues, questions, or suggestions:
 
 ## Version History
 
-### Version 1.0.0 (Current)
+### Version 1.3
+
+- Square tactile maps with terrain, raised print and Braille, a north arrow, and an integrated tactile key.
+- Configurable filament slots, crossing alignment, and an editable reference star.
+- Built-in Seattle recipes for the Braille Library and Pioneer Square.
+
+### Version 1.0.0
 - Initial release
 - STL export with base generation
 - Interactive extent selection
@@ -223,15 +229,41 @@ For issues, questions, or suggestions:
 
 ## Tactile Map and four-toolhead 3MF
 
-Open **STL Export → Tactile Map** in ArcGIS Pro 3.7. Zoom to a small block and refresh the layer list. Choose queryable lines for roads and sidewalks, polygons for buildings, and optional crossing points or lines. Each role can also use a separate layer prepared from an Overture extract. Overture transportation layers with scalar class and subclass fields are filtered by role. For scoped values, materialize the intended spans in the source layers first.
+Open **STL Export → Tactile Map**. Choose **Braille Library** for the Day 28 square tile or **Pioneer Square** for a second built-in example. Both recipes contain their features and sampled terrain. [Day 28 Touch walkthrough, slicer preview, and sample 3MF](https://paulgibbs3rd.github.io/30DayMapChallenge2026/day28/)
 
-1. Click **Seattle sample** to open the bundled Overture and Seattle SDOT map. For another area, build from the current extent or open a saved tactile recipe. Choose **Hexagon** for a regular flat-top tile or **Rectangle** for a clipped-corner plate.
-2. Set physical units in millimeters. Preview the relief in 3D. Change role widths, heights and filament slots, or select a building to shift, trim or omit it. Use Undo or Redo to compare changes.
-3. Review the clearance notes and model. Export the approved map, matching key, editable recipe and manifest.
-4. Open the multipart 3MF in OrcaSlicer. Confirm the Snapmaker U1 profile and match the T1–T4 parts with the loaded filament spools. Crossings can share an existing slot and keep their own tactile symbol. Confirm the result in the slicer preview before starting a printer job.
+### Data for a new map
+
+For a new location, provide at least **one queryable feature layer** with a defined spatial reference. Use separate role-ready feature layers when possible. A file geodatabase or a queryable feature service works. The built-in Seattle samples already contain their features and terrain.
+
+| Layer | ArcGIS Pro input | Use |
+| --- | --- | --- |
+| Roads | Polyline centerlines | Use for the road network. Centerlines also help orient crossings that are supplied as points. |
+| Sidewalks | Polylines | Use mapped pedestrian lines. Add both sides of a street when you want the print to show both. |
+| Buildings | Footprint polygons | Use actual footprints. Print relief is configurable, so source building heights are optional. |
+| Marked crossings | Polylines or points | Optional. Lines should follow the pedestrian travel direction. Points give locations. A crossed-street name such as `ONSTREET` and nearby roads help infer the direction. |
+| Terrain | Single-band elevation raster or Scene Ground | Optional for a flat plate and needed for terrain relief. Use valid elevation values across the print area and set the source’s vertical units. |
+| You are here | One reference point or manual placement | Optional. Use a point at the entrance or landmark inside the print area, or place the star on the 3D preview. |
+
+Separate role-ready layers are the simplest setup. A file geodatabase or a queryable feature service works. For Overture, extract the local building footprints and transportation lines and load them into ArcGIS Pro as feature layers. If you use a shared transportation layer, expose the scalar `subtype`, `class`, and `subclass` fields for filtering, or use an explicit `tactile_role` field. Materialize sidewalk and crossing spans as their own geometries before loading them. Use known crossing or sidewalk inventories when coverage matters. [Overture transportation schema](https://docs.overturemaps.org/schema/reference/transportation/segment/)
+
+### Build and export
+
+1. Open a 2D map or local scene containing the source layers. Click **Refresh layers** and assign the layers to the roles. Select an elevation source and units for terrain, or use **Flat**. Enter a title and source credits.
+2. Click **Draw print area** and drag a rectangle around a small group of blocks. Click **Build from drawn area**. Clear the selection to use the current map extent again.
+3. Choose **Square**, **Hexagon**, or **Rectangle** and set the plate dimensions in millimeters. At 1× terrain exaggeration, vertical terrain uses the horizontal map scale. The plate has a flat underside and the legend has a level base.
+4. Preview the model and reference star. Change role widths, relief, and filament slots and click **Apply plate and role edits**. Select a building to shift, trim, or omit it. Use **Measure gap** to check spacing and **Undo** or **Redo** to compare edits.
+5. Review the clearance notes. Check **I reviewed the current model** and click **Export STL, 3MF and legend**. The export also includes the editable recipe, a manifest, and a print guide. Saved recipes carry their sampled elevation grid. Rebuild against the original terrain source if a changed print area needs additional elevation coverage.
+6. Use the multipart 3MF for four-toolhead printing. In OrcaSlicer, choose the Snapmaker U1 profile, check the T1–T4 assignments against the loaded spools, and inspect the sliced layers. Use the STL for a single-material mesh.
+
+
+The Braille Library example is centered at the Washington Talking Book & Braille Library in Seattle. Draw a print area around the landmark and build it with the **Library entrance reference** point layer selected, or rebuild with the georeferenced star from the library example. A saved map reference stays at the same geographic location when the extent changes. If the location falls outside the tile or too close to its edge, the pane reports that before export. To set a reference on another tile, choose **Place star** and click its position in the preview. The key includes a matching star labeled **You are here** in print and Braille. **Clear star** removes it, and the saved recipe preserves the reference location.
+
+The **Square** layout prints the title in raised type and uncontracted Unified English Braille, a north arrow, and a two-column touch key on the same plate. The library sample uses a 250 mm square. The separate printable key is also included in the export.
+
+The map and tactile key use a continuous road rib, spaced sidewalk dots, diagonal building ribs and three transverse crossing bars. The key includes domed dots in uncontracted Unified English Braille below each raised print label. Crossing lines supply the walking direction. Point crossings use nearby road geometry and the crossed street name when available. Crossings reserve space before the road, sidewalk and building textures. If they conflict with the reference star, each other or the edge, the add-in shifts their complete symbols locally and reports the displacement. Crossing relief stays above the road and sidewalk textures. A tile that cannot fit all its crossing symbols needs a smaller extent, larger plate or narrower crossing bars. A round symbol in the map and key indicates a crossing with uncertain direction. To correct an individual crossing, select it on the tile or in the object list, enter its walking bearing in degrees clockwise from tile north, and apply the edit. Leave the bearing blank for automatic alignment.
 
 The 3MF contains both standard material properties and Orca part-slot assignments. It uses the selected profile in your slicer for printer and filament settings. Each STL is a closed single-material exterior. Scene STL export and Add Base to STL have their existing commands.
 
-The package was built against ArcGIS Pro 3.7.1 with .NET 10. The Pioneer Square pilot was generated and checked with the same geometry and export code. The first editing release includes numeric building offsets and trim, omission, role changes, measurements, and undo/redo. Detailed sidewalk vertex editing is a follow-up.
+The library sample was verified in the add-in preview and exported as a closed mesh. The four-part 3MF was sliced in OrcaSlicer with a Snapmaker U1 profile and a 0.4 mm nozzle. Physical print quality and tactile readability still need testing.
 
-[Overture transportation schema](https://docs.overturemaps.org/schema/reference/transportation/segment/) · [3MF specification](https://3mf.io/spec/) · [Snapmaker U1](https://www.snapmaker.com/en-US/snapmaker-u1/specs)
+[USGS 3DEP elevation data](https://www.usgs.gov/news/technical-announcement/new-elevation-map-service-available-usgs-3d-elevation-program) · [Overture transportation schema](https://docs.overturemaps.org/schema/reference/transportation/segment/) · [3MF specification](https://3mf.io/spec/) · [Snapmaker U1](https://www.snapmaker.com/en-US/snapmaker-u1/specs)

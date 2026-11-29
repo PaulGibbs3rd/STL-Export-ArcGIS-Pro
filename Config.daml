@@ -1,5 +1,5 @@
-﻿<ArcGIS defaultAssembly="STL Export Tool.dll" defaultNamespace="STL_Export_Tool" xmlns="http://schemas.esri.com/DADF/Registry" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://schemas.esri.com/DADF/Registry file:///C:/Program%20Files/ArcGIS/Pro/bin/ArcGIS.Desktop.Framework.xsd">
-  <AddInInfo id="{d6ebc98b-ad56-445a-98ea-2e69f1c0213d}" version="1.1" desktopVersion="3.7.0.1901" product="ArcGISPro">
+<ArcGIS defaultAssembly="STL Export Tool.dll" defaultNamespace="STL_Export_Tool" xmlns="http://schemas.esri.com/DADF/Registry" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://schemas.esri.com/DADF/Registry file:///C:/Program%20Files/ArcGIS/Pro/bin/ArcGIS.Desktop.Framework.xsd">
+  <AddInInfo id="{d6ebc98b-ad56-445a-98ea-2e69f1c0213d}" version="1.3" desktopVersion="3.7.0.1901" product="ArcGISPro">
     <Name>STL_Export_Tool</Name>
     <Description>STL_Export_Tool description</Description>
     <Image>Images\AddinDesktop32.png</Image>
@@ -38,6 +38,8 @@
             Add a watertight flat base to an existing open-mesh STL file.<disabledText /></tooltip>
         </button>
         <button id="STL_Export_Tool_ShowTactilePane" caption="Tactile Map" className="Tactile.ShowTactilePane" loadOnClick="true" smallImage="Images\AddInDesktop16.png" largeImage="Images\AddInDesktop32.png" />
+        <tool id="STL_Export_Tool_PickTactileArea" caption="Draw tactile print area" className="Tactile.PickTactileArea"
+              loadOnClick="true" smallImage="GenericMapSelection16" largeImage="GenericMapSelection32"/>
         <tool id="STL_Export_Tool_DrawExtentTool"
       caption="Draw Extent"
       className="DrawExtentTool"

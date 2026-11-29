@@ -2,14 +2,24 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
   <Grid Margin="9">
-    <Grid.ColumnDefinitions><ColumnDefinition Width="300"/><ColumnDefinition Width="7"/><ColumnDefinition Width="*" MinWidth="225"/></Grid.ColumnDefinitions>
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition x:Name="SettingsColumn"/><ColumnDefinition x:Name="SplitterColumn" Width="0"/><ColumnDefinition x:Name="PreviewColumn" Width="0"/>
+    </Grid.ColumnDefinitions>
+    <Grid.RowDefinitions>
+      <RowDefinition Height="3*"/><RowDefinition x:Name="SplitterRow" Height="7"/><RowDefinition x:Name="SettingsRow" Height="2*"/>
+    </Grid.RowDefinitions>
+    <ScrollViewer x:Name="SettingsPanel" Grid.Row="2" VerticalScrollBarVisibility="Auto">
       <StackPanel Margin="0,0,8,0">
         <TextBlock Text="Tactile Map" FontSize="19" FontWeight="SemiBold"/>
         <TextBlock Text="Load the current extent or open a saved recipe." TextWrapping="Wrap" Margin="0,2,0,6"/>
-        <WrapPanel><Button Content="Refresh layers" Click="Refresh_Click"/><Button Margin="4,0,0,0" Content="Open recipe" Click="Open_Click"/><Button Margin="4,0,0,0" Content="Seattle sample" Click="Sample_Click"/></WrapPanel>
+        <WrapPanel>
+          <Button Content="Refresh layers" Click="Refresh_Click"/>
+          <Button Margin="4,0,0,0" Content="Open recipe" Click="Open_Click"/>
+          <Button Margin="4,0,0,0" Content="Pioneer Square" Click="Sample_Click"/>
+          <Button Margin="4,0,0,0" Content="Braille Library" Click="Library_Click"/>
+        </WrapPanel>
         <Label Content="Title" Target="{Binding ElementName=MapTitle}"/>
-        <TextBox x:Name="MapTitle" Text="Tactile street map"/>
+        <TextBox x:Name="MapTitle" Text="Tactile street map" TextChanged="SettingsChanged"/>
         <Label Content="Source credits" Target="{Binding ElementName=SourceCredits}"/>
         <TextBox x:Name="SourceCredits" Text="Enter data sources, release and date." TextWrapping="Wrap"/>
         <Label Content="Road layer" Target="{Binding ElementName=RoadLayer}"/>
@@ -20,10 +30,24 @@
         <ComboBox x:Name="BuildingLayer" DisplayMemberPath="Name"/>
         <Label Content="Crossing layer (optional)" Target="{Binding ElementName=CrossingLayer}"/>
         <ComboBox x:Name="CrossingLayer" DisplayMemberPath="Name"/>
-        <Button Content="Build from current extent" Click="Load_Click" Margin="0,6,0,10"/>
+        <Label Content="Reference point layer (optional)" Target="{Binding ElementName=ReferenceLayer}"/>
+        <ComboBox x:Name="ReferenceLayer" DisplayMemberPath="Name"
+          ToolTip="Use a point layer with one reference in the print area. A saved reference can also carry across builds."/>
+        <Label Content="Elevation source for current extent" Target="{Binding ElementName=TerrainLayer}"/>
+        <ComboBox x:Name="TerrainLayer" DisplayMemberPath="Label"/>
+        <Label Content="Source elevation units" Target="{Binding ElementName=TerrainUnits}"/>
+        <ComboBox x:Name="TerrainUnits" SelectedIndex="0">
+          <ComboBoxItem Content="Meters"/><ComboBoxItem Content="Feet"/><ComboBoxItem Content="US survey feet"/>
+        </ComboBox>
+        <WrapPanel Margin="0,6,0,0">
+          <Button Content="Draw print area" Click="Pick_Click"/>
+          <Button x:Name="ClearArea" Content="Clear area" Click="ClearArea_Click" Margin="4,0,0,0" IsEnabled="False"/>
+        </WrapPanel>
+        <TextBlock x:Name="PrintAreaStatus" Text="Using the current map extent." TextWrapping="Wrap" Margin="0,4,0,0"/>
+        <Button x:Name="BuildButton" Content="Build from current extent" Click="Load_Click" Margin="0,6,0,10"/>
         <TextBlock Text="Plate dimensions (mm)" FontWeight="SemiBold"/>
-        <ComboBox x:Name="Shape" Margin="0,3,0,0" AutomationProperties.Name="Plate shape" SelectionChanged="SettingsChanged">
-          <ComboBoxItem Content="Hexagon"/><ComboBoxItem Content="Rectangle"/>
+        <ComboBox x:Name="Shape" Margin="0,3,0,0" AutomationProperties.Name="Plate shape" SelectionChanged="ShapeChanged">
+          <ComboBoxItem Content="Hexagon"/><ComboBoxItem Content="Rectangle"/><ComboBoxItem Content="Square"/>
         </ComboBox>
         <UniformGrid Columns="2">
           <Label Content="Width" Target="{Binding ElementName=PlateWidth}"/><TextBox x:Name="PlateWidth" TextChanged="SettingsChanged"/>
@@ -31,6 +55,7 @@
           <Label Content="Base thickness" Target="{Binding ElementName=BaseThickness}"/><TextBox x:Name="BaseThickness" TextChanged="SettingsChanged"/>
           <Label Content="Margin" Target="{Binding ElementName=PlateMargin}"/><TextBox x:Name="PlateMargin" TextChanged="SettingsChanged"/>
           <Label Content="Clearance" Target="{Binding ElementName=PlateClearance}"/><TextBox x:Name="PlateClearance" TextChanged="SettingsChanged"/>
+          <Label Content="Terrain exaggeration (×)" Target="{Binding ElementName=TerrainExaggeration}"/><TextBox x:Name="TerrainExaggeration" TextChanged="SettingsChanged"/>
         </UniformGrid>
         <TextBlock Text="Role settings and filament slots" FontWeight="SemiBold" Margin="0,10,0,2"/>
         <DataGrid x:Name="StylesGrid" AutoGenerateColumns="False" CanUserAddRows="False" CellEditEnding="StyleChanged"
@@ -38,7 +63,9 @@
           <DataGrid.Columns>
             <DataGridTextColumn Header="Role" Binding="{Binding Role}" IsReadOnly="True" Width="*"/>
             <DataGridTextColumn Header="Width" Binding="{Binding Width}" Width="46"/>
-            <DataGridTextColumn Header="Relief" Binding="{Binding Relief}" Width="46"/>
+            <DataGridTextColumn Binding="{Binding Relief}" Width="46">
+              <DataGridTextColumn.Header><TextBlock Text="Relief" ToolTip="Crossing relief is a minimum. Crossing symbols rise above road and sidewalk textures."/></DataGridTextColumn.Header>
+            </DataGridTextColumn>
             <DataGridTextColumn Header="Slot" Binding="{Binding Slot}" Width="40"/>
           </DataGrid.Columns>
         </DataGrid>
@@ -54,13 +81,17 @@
         <Button x:Name="ExportButton" Content="Export STL, 3MF and legend" Click="Export_Click" Margin="0,6,0,4"/>
       </StackPanel>
     </ScrollViewer>
-    <GridSplitter Grid.Column="1" HorizontalAlignment="Stretch" Background="#999999" ShowsPreview="True"/>
-    <Grid Grid.Column="2" Margin="8,0,0,0">
-      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="175"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+    <GridSplitter x:Name="PanelSplitter" Grid.Row="1" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                  ResizeDirection="Rows" ResizeBehavior="PreviousAndNext" Background="#999999" ShowsPreview="True"/>
+    <Grid x:Name="PreviewPanel">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*" MinHeight="90"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
       <WrapPanel Margin="0,0,0,4">
         <Button Content="Top" Click="Top_Click"/><Button Margin="4,0,0,0" Content="Side" Click="Side_Click"/>
         <Button Margin="4,0,0,0" Content="Isometric" Click="Iso_Click"/>
         <CheckBox x:Name="ShowLegend" Content="Legend" Margin="8,2,0,0" Checked="ShowLegendChanged" Unchecked="ShowLegendChanged"/>
+        <Button x:Name="PlaceStar" Margin="8,0,0,0" Content="Place star" Click="PlaceStar_Click"
+          ToolTip="Place or move the reference star by clicking the tile."/>
+        <Button x:Name="ClearStar" Margin="4,0,0,0" Content="Clear star" Click="ClearStar_Click"/>
       </WrapPanel>
       <Border Grid.Row="1" Background="#B7BDC6">
         <Viewport3D x:Name="ModelView" Focusable="True" AutomationProperties.Name="Interactive 3D print model"
@@ -77,6 +108,12 @@
           <CheckBox x:Name="Omit" Content="Omit" Margin="5,3" Checked="ObjectEditChanged" Unchecked="ObjectEditChanged"/>
           <Button Content="Apply object edit" Click="ApplyObject_Click" Margin="4,0"/><Button Content="Measure gap" Click="Measure_Click"/>
         </WrapPanel>
+        <StackPanel x:Name="BearingPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,4,0,0">
+          <Label Content="Walking bearing (°)" Target="{Binding ElementName=WalkingBearing}"/>
+          <TextBox x:Name="WalkingBearing" Width="52" TextChanged="SettingsChanged"
+            ToolTip="Blank uses the map data. Enter degrees clockwise from the top of the tile (0 north, 90 east)."/>
+          <TextBlock Text="Blank = automatic" Margin="6,0,0,0" VerticalAlignment="Center"/>
+        </StackPanel>
       </StackPanel>
       <ScrollViewer Grid.Row="3" MaxHeight="105" VerticalScrollBarVisibility="Auto" Margin="0,8,0,0">
         <TextBlock x:Name="Status" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>

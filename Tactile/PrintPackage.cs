@@ -177,15 +177,25 @@ internal static class PrintPackage
         var credits = H(model.Recipe.Source.Credits);
         var material = string.Join("", model.Map.Parts.Select(p => $"<li>{H(p.Name)} · filament {p.Slot}</li>"));
         var notes = string.Join("", model.Notes.Select(n => $"<li>{H(n)}</li>"));
+        var reference = model.Map.Parts.Any(part => part.Name == TactilePlan.ReferencePart)
+            ? "<p>Find the raised star on the map. Its matching sample is labeled You are here in print and Braille.</p>" : "";
+        var square = model.Recipe.Design.Shape == PlateShape.Square;
+        var orientation = square
+            ? "The raised arrow in the title band points north. The title is printed above the terrain in raised letters and Braille."
+            : "Turn the tile so the short edge marker is farthest from you. That edge is north.";
+        var keyLocation = square
+            ? "Read the samples below the terrain, starting at the top of the left column. A separate copy of the key is also included."
+            : "On the separate key, find the clipped upper-left corner and feel the samples down the left edge.";
         return $"""
             <!doctype html>
             <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
             <title>{title} · Tactile print guide</title>
 
             <main style="font:1.15rem/1.55 system-ui;margin:2rem auto;padding:0 1rem;max-width:48rem"><h1>{title}</h1>
-            <p>Nominal scale 1 to {model.Scale:F0}. Set the tile flat with the raised face up. Turn it so the short edge marker is farthest from you. That edge is north.</p>
+            <p>Nominal scale 1 to {model.Scale:F0}. Set the tile flat with the raised face up. {orientation}</p>
             <h2>Read the tactile key</h2>
-            <p>On the separate key, find the clipped upper-left corner. Read the samples down the left edge. Broad low lines are roads, narrow higher ridges are sidewalks, and flat raised areas are buildings. Three short parallel bars mark cataloged crossing locations when included.</p>
+            {reference}
+            <p>{keyLocation} Uncontracted English Braille identifies each sample to its right, below the raised print label. Roads have a continuous raised rib. Sidewalks have spaced dots. Buildings have a field of diagonal ribs. At a crossing, your finger moves over three short bars as it follows the walking direction. The bars rise above the nearby road and sidewalk textures. A round crossing marker gives the location only. The map may shift a crossing symbol to keep it intact and separate from the reference star, nearby crossings or the tile edge. The key includes the symbols used on this tile.</p>
             <h2>Print map and legend</h2>
             <p>Open each 3MF as one multipart model in OrcaSlicer. Select the Snapmaker U1 profile and verify the named T1–T4 parts against the spools loaded on your printer. Confirm millimeters and 100% scale. Slice with the base down. Compare the slicer’s filament preview to the key before printing.</p>
             <ul>{material}</ul>

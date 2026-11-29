@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
@@ -14,6 +14,7 @@
     <Content Include="Config.daml" />
     <Content Include="Tactile\NetTopologySuite-License.md" />
     <EmbeddedResource Include="Tactile\Samples\Seattle-Pioneer-Square.json" LogicalName="STL_Export_Tool.Tactile.Seattle" />
+    <EmbeddedResource Include="Tactile\Samples\Seattle-Braille-Library.json" LogicalName="STL_Export_Tool.Tactile.SeattleBrailleLibrary" />
     <Content Include="Images\AddInDesktop16.png" />
     <Content Include="Images\AddInDesktop32.png" />
     <Content Include="DarkImages\AddInDesktop16.png" />
